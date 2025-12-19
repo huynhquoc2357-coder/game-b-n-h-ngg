@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>Siêu Thị Đa Nhân Vật - Slow & Real</title>
+    <style>
+        :root { --main-bg: #121212; --panel-bg: #1e1e2e; --accent: #ff79c6; --green: #50fa7b; --red: #ff5555; --yellow: #f1c40f; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--main-bg); color: white; margin: 0; overflow: hidden; }
+        
+        #game-world { width: 100vw; height: 100vh; display: grid; grid-template-rows: 60px 1fr 250px; }
+        
+        .top-bar { background: #282a36; display: flex; justify-content: space-around; align-items: center; border-bottom: 2px solid var(--accent); }
+        .clock { font-family: 'Courier New', monospace; font-size: 24px; color: var(--accent); }
+
+        #supermarket { background: #383a59; position: relative; overflow: hidden; display: flex; justify-content: center; align-items: flex-end; }
+        
+        /* Hiệu ứng rung khi giận */
+        @keyframes shake-npc {
+            0% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            75% { transform: translateX(5px); }
+            100% { transform: translateX(0); }
+        }
+        .angry-npc { animation: shake-npc 0.1s infinite; }
+
+        /* Khách hàng - Chỉnh transition dài hơn để đi CHẬM */
+        .customer { position: absolute; bottom: 30px; transition: right 4s linear; display: flex; flex-direction: column; align-items: center; }
+        .emoji { font-size: 90px; filter: drop-shadow(0 10px 5px rgba(0,0,0,0.3)); }
+        
+        .patience-ring { width: 100px; height: 12px; background: #444; border-radius: 6px; margin-top: 10px; border: 1px solid #fff; }
+        .patience-fill { height: 100%; background: var(--green); width: 100%; border-radius: 5px; transition: width 0.2s; }
+
+        .bottom-ui { background: var(--panel-bg); display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; padding: 15px; border-top: 2px solid var(--accent); }
+        .register-box { border: 3px solid var(--green); border-radius: 15px; padding: 15px; background: #000; text-align: center; box-shadow: inset 0 0 10px var(--green); }
+        .register-box input { width: 85%; font-size: 40px; background: #111; color: var(--green); border: 1px solid #333; text-align: center; margin: 10px 0; border-radius: 10px; }
+        
+        .warehouse-box { overflow-y: auto; max-height: 210px; padding: 5px; }
+        .item { display: flex; justify-content: space-between; background: #282a36; margin: 8px 0; padding: 12px; border-radius: 8px; border-left: 5px solid var(--accent); }
+        
+        .bubble { 
+            background: #fff; color: #000; padding: 15px; border-radius: 20px; 
+            position: absolute; top: -160px; min-width: 200px; font-weight: bold; 
+            text-align: center; border: 4px solid #000; z-index: 100;
+        }
+        .bubble::after { content: ''; position: absolute; bottom: -15px; left: 50%; transform: translateX(-50%); border-left: 15px solid transparent; border-right: 15px solid transparent; border-top: 15px solid #fff; }
+
+        button { cursor: pointer; border: none; transition: 0.2s; }
+        button:hover { opacity: 0.8; transform: scale(1.05); }
+        #game-log { font-size: 14px; height: 150px; overflow: hidden; border-left: 2px solid #444; padding-left: 10px; }
+    </style>
+</head>
+<body>
+
+<div id="game-world">
+    <div class="top-bar">
+        <div>💰 Vốn: <span id="money" style="color:var(--green)">100</span>$</div>
+        <div class="clock" id="game-time">08:00 AM</div>
+        <div>🏆 Uy tín: <span id="rep" style="color:var(--red)">100</span>%</div>
+    </div>
+
+    <div id="supermarket">
+        <div id="customer-layer"></div>
+    </div>
+
+    <div class="bottom-ui">
+        <div class="warehouse-box">
+            <h3 style="margin-top:0; color:var(--yellow)">📦 KHO HÀNG</h3>
+            <div id="inv-list"></div>
+        </div>
+
+        <div class="register-box" id="reg-panel">
+            <div id="order-info" style="color: #666; font-size: 18px;">Đang chờ khách...</div>
+            <input type="number" id="change-val" placeholder="0" autofocus>
+            <button onclick="handlePay()" style="width:90%; padding:15px; background:var(--green); color:#000; font-weight:bold; font-size:20px; border-radius:10px;">THỐI TIỀN</button>
+        </div>
+
+        <div class="log-box">
+            <h3 style="margin-top:0">📢 NHẬT KÝ</h3>
+            <div id="game-log"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let money = 100, rep = 100, hour = 8, min = 0;
+    let currentCust = null;
+    let inventory = {
+        "Snack": { stock: 5, price: 5, import: 3, icon: "🍟" },
+        "Coca": { stock: 4, price: 15, import: 9, icon: "🥤" },
+        "Bánh": { stock: 3, price: 35, import: 20, icon: "🍰" },
+        "Thịt Gà": { stock: 2, price: 80, import: 55, icon: "🍗" }
+    };
+
+    // Danh sách các kiểu nhân vật
+    const npcTypes = [
+        { role: "Anh Bảo Quốc", emoji: "🙋‍♂️", speed: "4s", insult: "Làm ăn kiểu gì vậy cha?", stupid: "Hên quá, gặp đứa khờ thối dư tiền! HIHI" },
+        { role: "Cô giáo", emoji: "👩‍💼", speed: "4.5s", insult: "Tôi sẽ báo cáo quản lý về việc này!", stupid: "Cảm ơn nhé, thối dư rồi kìa!" },
+        { role: "Biden", emoji: "👴", speed: "7s", insult: "Trời ơi, thanh niên thời nay tính toán kém quá!", stupid: "Mắt mũi kèm nhèm hay sao mà thối dư vậy con?" },
+        { role: "Nữ hoàng bella", emoji: "👵", speed: "7.5s", insult: "Thôi tôi không mua nữa, đồ lừa gạt!", stupid: "Bà lấy luôn nhé, cảm ơn cháu!" },
+        { role: "nô bi ta", emoji: "👦", speed: "4s", insult: "Hu hu, chú thối thiếu tiền cháu rồi!", stupid: "Oa, chú cho thêm tiền hả?" },
+        { role: "doraemon", emoji: "🐱‍🚀", speed: "4s", insult: "Hu hu, cái đồ lừa đảo nhớ mặt tao!", stupid: "Oa, ní khờ vậy ní, kkk?" },
+        { role: "chaien", emoji: "🦍", speed: "4s", insult: "hẹn bạn ở cổng trường nhé!", stupid: "đẹp gái mà bị khờ vậy ní !" }
+    ];
+
+    setInterval(() => {
+        min += 5; if(min >= 60) { min = 0; hour++; }
+        if(hour >= 24) hour = 0;
+        document.getElementById('game-time').innerText = `${hour.toString().padStart(2,'0')}:${min.toString().padStart(2,'0')} ${hour >= 12 ? 'PM' : 'AM'}`;
+    }, 1000);
+
+    function updateUI() {
+        document.getElementById('money').innerText = Math.floor(money);
+        document.getElementById('rep').innerText = rep;
+        const list = document.getElementById('inv-list');
+        list.innerHTML = '';
+        for(let key in inventory) {
+            list.innerHTML += `<div class="item">
+                <span>${inventory[key].icon} ${key}: <b>${inventory[key].stock}</b></span>
+                <button onclick="buyStock('${key}')" style="background:var(--yellow); padding:5px; border-radius:5px; font-size:12px;">Nhập $${inventory[key].import}</button>
+            </div>`;
+        }
+    }
+
+    function buyStock(key) {
+        if(money >= inventory[key].import) {
+            money -= inventory[key].import;
+            inventory[key].stock += 5;
+            updateUI();
+        }
+    }
+
+    function spawnCustomer() {
+        if(currentCust) return;
+        const keys = Object.keys(inventory);
+        const need = keys[Math.floor(Math.random() * keys.length)];
+        const npc = npcTypes[Math.floor(Math.random() * npcTypes.length)];
+        const bills = [20, 50, 100, 200];
+        const cash = bills.find(b => b > inventory[need].price);
+
+        currentCust = { ...npc, need, cash, price: inventory[need].price, patience: 100 };
+        
+        const layer = document.getElementById('customer-layer');
+        const div = document.createElement('div');
+        div.className = 'customer';
+        div.id = 'active-cust';
+        div.style.right = "-300px";
+        div.style.transition = `right ${npc.speed} linear`; // Áp dụng tốc độ đi riêng
+        
+        div.innerHTML = `
+            <div class="bubble" id="c-bubble">Tôi là ${npc.role}.<br>Mua 1 ${need}. Đây là $${cash}!</div>
+            <div class="emoji" id="c-emoji">${npc.emoji}</div>
+            <div class="patience-ring"><div class="patience-fill" id="p-bar"></div></div>
+        `;
+        layer.appendChild(div);
+
+        setTimeout(() => { div.style.right = "42%"; }, 100);
+        document.getElementById('order-info').innerHTML = `<span style="color:var(--yellow)">${npc.role}</span> cần <br><b>${need} ($${inventory[need].price})</b>`;
+
+        let pTimer = setInterval(() => {
+            if(!currentCust) { clearInterval(pTimer); return; }
+            currentCust.patience -= 1;
+            document.getElementById('p-bar').style.width = currentCust.patience + "%";
+            if(currentCust.patience <= 0) {
+                actionFeedback("😡", "Chậm chạp quá, tôi không chờ được!", "var(--red)", true);
+                rep -= 10;
+                leave();
+                clearInterval(pTimer);
+            }
+        }, 200);
+    }
+
+    function handlePay() {
+        if(!currentCust) return;
+        const val = parseFloat(document.getElementById('change-val').value);
+        const correct = currentCust.cash - currentCust.price;
+        
+        if(inventory[currentCust.need].stock <= 0) {
+            actionFeedback("😡", "Hết hàng mà bắt tôi đợi? Tệ thật!", "var(--red)", true);
+            rep -= 15;
+        } else if(val === correct) {
+            actionFeedback("😊", "Cảm ơn nhé! Tính tiền nhanh đấy.", "var(--green)", false);
+            money += currentCust.price;
+            inventory[currentCust.need].stock--;
+        } else if(val > correct) {
+            const loss = val - correct;
+            actionFeedback("😏", currentCust.stupid, "var(--yellow)", false);
+            money = (money - loss) + currentCust.price;
+            inventory[currentCust.need].stock--;
+        } else {
+            actionFeedback("🤬", currentCust.insult, "var(--red)", true);
+            rep -= 20;
+        }
+        setTimeout(leave, 2500);
+    }
+
+    function actionFeedback(emoji, msg, color, isAngry) {
+        const cEmoji = document.getElementById('c-emoji');
+        const cBubble = document.getElementById('c-bubble');
+        const cObj = document.getElementById('active-cust');
+        if(!cEmoji) return;
+        cEmoji.innerText = emoji;
+        cBubble.innerText = msg;
+        cBubble.style.color = color;
+        if(isAngry) cObj.classList.add('angry-npc');
+        log(`${currentCust.role}: ${msg}`, color);
+    }
+
+    function leave() {
+        const div = document.getElementById('active-cust');
+        if(div) {
+            div.style.transition = "right 2s ease-in";
+            div.style.right = "120%";
+            setTimeout(() => div.remove(), 2000);
+        }
+        currentCust = null;
+        document.getElementById('change-val').value = '';
+        document.getElementById('order-info').innerText = "Đang chờ khách...";
+        updateUI();
+    }
+
+    function log(m, color) {
+        const l = document.getElementById('game-log');
+        l.innerHTML = `<div style="color:${color}; border-bottom:1px solid #333; padding:2px;">• ${m}</div>` + l.innerHTML;
+    }
+
+    updateUI();
+    setInterval(spawnCustomer, 6000); // Khoảng cách giữa các khách dài hơn
+</script>
+</body>
+</html>
